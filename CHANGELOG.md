@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-20 (tooling)
+
+### Moved fully to uv
+
+- Build backend switched from setuptools to `uv_build`.
+- Dev tools (pytest, pytest-mock) moved from a pip-style `dev` extra to a `dev` dependency group, so `uv sync` installs them and `uv run pytest` just works.
+- Pinned Python 3.13 in `.python-version`; uv downloads it, so no system or Conda Python is needed.
+- README development notes now list the uv commands for syncing, testing, adding dependencies, locking and building.
+
 ## 2026-12-20
 
 ### Added an Egyptian-vs-MSA dialect detector, usable as an eval for LLM translations

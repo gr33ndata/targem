@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
 
 [project]
 name = "targem"
@@ -23,14 +23,8 @@ dependencies = [
 [project.scripts]
 targem = "targem.cli:cli"
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
   "pytest>=8.0",
   "pytest-mock>=3.12",
 ]
-
-[tool.setuptools]
-package-dir = {"" = "src"}
-
-[tool.setuptools.packages.find]
-where = ["src"]

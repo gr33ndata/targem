@@ -45,7 +45,9 @@ That difference is the whole point of `targem`: not just translating the meaning
 
 ## Installation
 
-Recommended: install with `uv` in editable mode from the repo root. That makes the `targem` command available anywhere on your machine while still reflecting local code changes. The default install includes both Claude and OpenAI support.
+Targem uses [uv](https://docs.astral.sh/uv/) for everything: Python itself, dependencies, the lockfile, builds and the CLI install. You don't need pip, a virtualenv tool or a system Python; uv downloads the Python version pinned in `.python-version` (3.13) on first use.
+
+Install the `targem` command with `uv` in editable mode from the repo root. That makes it available anywhere on your machine while still reflecting local code changes. The default install includes both Claude and OpenAI support.
 
 ```bash
 # after cloning the repo
@@ -274,8 +276,23 @@ Training data (downloaded, not stored in the repo; see `models/README.md` for cr
 
 ## Development Notes
 
+Everything goes through uv:
+
+```bash
+uv sync                    # create .venv with the pinned Python, runtime and dev dependencies (from uv.lock)
+uv run pytest -q           # run the tests
+uv run targem "Some text." # run the working tree without the global install
+uv add <package>           # add a runtime dependency (updates pyproject.toml and uv.lock)
+uv add --dev <package>     # add a development dependency
+uv lock --upgrade          # refresh locked versions
+uv build                   # build sdist and wheel with the uv build backend
+```
+
+- Dev tools live in the `dev` dependency group in `pyproject.toml`, which `uv sync` installs by default.
+- Commit `uv.lock` and `.python-version` together with dependency changes.
 - The editable install points at this working tree, so changes under `src/targem/` are reflected the next time you run `targem`.
 - If you change dependencies, entry points, or package metadata in `pyproject.toml`, run `uv tool install --editable --reinstall .` again.
+- Don't use `pip install` here; uv keeps the environment in sync with the lockfile.
 
 ## Doctor
 
