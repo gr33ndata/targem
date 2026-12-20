@@ -123,6 +123,12 @@ targem "Some text." --provider openai --model gpt-4-turbo
 
 # run provider/network/model diagnostics
 targem --doctor --provider openai
+
+# check whether Arabic text is Egyptian or MSA (see Dialect Detector below)
+targem detect "انا عايز اروح البيت"
+
+# list all commands
+targem --help
 ```
 
 Recommended setup: fill in the repo template file `.targem`, then copy it to your home directory as `~/.targem`.
@@ -152,9 +158,116 @@ ANTHROPIC_API_KEY=...   # for --provider claude or auto
 OPENAI_API_KEY=...      # for --provider openai or auto
 ```
 
+## Dialect Detector: An Eval For LLM Translations
+
+`targem detect` answers one question: **does this Arabic read as Egyptian, or as MSA / another dialect?** Use it to check the output of any LLM, Targem's own or someone else's, without a second LLM call.
+
+It is a small statistical model, not an LLM: one character n-gram language model per class (4-grams with Laplace smoothing), following [URL-Based Web Page Classification Using N-Gram Language Models](https://tarekamr.com/static/pdf/URL_Classification_MSc_Dissertation_CCBYSA.pdf) (Tarek Amr, MSc dissertation, 2013). The signal sits in small, frequent words and prefixes such as `اللي`, `مش`, `بـ`, `عشان` vs `الذي`, `ليس`, `لكي`, which character n-grams pick up without any hand-written rules. A pre-trained model ships in `models/`, so there is nothing to download or train before using it.
+
+```bash
+# one verdict for the whole text
+targem detect "المحل الهولندي اللي بيبيع كل حاجة وبيحسسك إنك في بيتك"
+# egyptian  (egyptian probability 0.98)
+
+targem detect "المتجر الهولندي الذي يبيع كل شيء ويمنحك بطريقة ما شعور المنزل"
+# other  (egyptian probability 0.23)
+
+# score each sentence, to find where a translation drifts into MSA
+targem detect --sentences --in translation.txt
+
+# JSON for scripts and LLM tools
+targem detect --json "أنا مش فاهم الموضوع ده خالص"
+
+# pipe a translation straight in
+targem "Some text." | targem detect -
+```
+
+Classes are `egyptian` and `other` (MSA or any non-Egyptian dialect). `egyptian_probability` above `0.5` means Egyptian. `margin_nats_per_char` is the raw difference between the two models per character; the further from zero, the more confident.
+
+### Using it as an eval
+
+**As a pass/fail check.** `--min-prob` makes the command exit with status `1` when the text is not Egyptian enough, so it works in shell scripts, CI, or an eval harness:
+
+```bash
+targem "$(cat source.txt)" > out.txt
+targem detect --in out.txt --min-prob 0.7 || echo "translation drifted away from Egyptian"
+```
+
+**From Python**, to score a batch of model outputs:
+
+```python
+from targem.dialect import detect_variety, get_detector
+
+detect_variety("انا عايز اروح البيت")
+# {'label': 'egyptian', 'egyptian_probability': 0.98, ...}
+
+detector = get_detector()
+outputs = ["...", "..."]  # translations from the model you are testing
+share_egyptian = sum(detector.detect(t).label == "egyptian" for t in outputs) / len(outputs)
+
+# per-sentence breakdown
+for sentence, result in detector.detect_sentences(outputs[0]):
+    print(result.label, round(result.egyptian_probability, 2), sentence)
+```
+
+**As a tool an LLM can call.** Give the model a tool that runs the detector on its draft, and tell it to revise when the verdict is `other`. With the Anthropic SDK, the tool definition can be as small as:
+
+```python
+tool = {
+    "name": "check_egyptian_arabic",
+    "description": "Check whether Arabic text reads as Egyptian Arabic or as MSA/another dialect. "
+                   "Returns a label, an Egyptian probability, and per-sentence scores.",
+    "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+}
+
+def run_tool(text: str) -> dict:
+    detector = get_detector()
+    result = detector.detect(text).as_dict()
+    result["sentences"] = [{"text": s, **r.as_dict()} for s, r in detector.detect_sentences(text)]
+    return result
+```
+
+Any agent that can run shell commands can also simply call `targem detect --json --sentences`.
+
+**Limits.** Very short texts with no dialect markers (`مساء الخير`, a sentence that is mostly names or numbers) are genuinely ambiguous and can go either way; read their probability, not just the label. The detector checks the variety, not the translation quality: fluent but wrong Egyptian still scores as Egyptian.
+
+### How good is it?
+
+`targem dialect eval` scores the bundled model on held-out data. Current results (accuracy):
+
+- El-Haj et al. dialect sentences (Egyptian vs Gulf, Levantine, North African, MSA): **0.952**
+- Miscovery facts, Egyptian vs MSA, on topics unseen in training: **0.908** (some rows labelled MSA are actually written in Egyptian, so part of the error is label noise)
+- amany99 Egyptian vs MSA sentence pairs: **0.929**
+- Egyptian side of Targem's own corpus: **35 of 39** recognised as Egyptian; the four misses are short sentences with no dialect markers
+
+`targem dialect eval --baseline` adds a scikit-learn character n-gram Naive Bayes for comparison; the n-gram language model beats it on every set.
+
+### Retraining after adding examples
+
+You never need to train to use the detector. Retrain only when you want to teach it more:
+
+1. Add your own examples to `corpus/Targem.dialect.csv`, one per line, with the columns `text,label` and the label `egyptian` or `other`. To use a separate file, pass it with `--extra my_examples.csv`.
+2. Retrain:
+
+   ```bash
+   targem dialect train            # saves to ~/.cache/targem/dialect/, used instead of the bundled model
+   targem dialect eval             # check it got better, not worse
+   targem dialect reset            # optional: delete your local model and go back to the bundled one
+   ```
+
+   The first retrain downloads the public training data (a few MB) into `~/.cache/targem/dialect/raw/`. `targem dialect fetch` does only that step.
+3. If you maintain the repo and want everyone to get the new model, retrain with `targem dialect train --bundled` to overwrite `models/dialect.json.gz`, run `targem dialect eval`, and commit the model together with the examples. Options: `--order` (n-gram length, default 4) and `--gamma` (smoothing, default 0.1).
+
+Training data (downloaded, not stored in the repo; see `models/README.md` for credits):
+
+- [drelhaj/Arabic-Dialects](https://huggingface.co/datasets/drelhaj/Arabic-Dialects), CC BY 4.0
+- [miscovery/General_Facts_in_English_Arabic_Egyptian_Arabic](https://huggingface.co/datasets/miscovery/General_Facts_in_English_Arabic_Egyptian_Arabic), MIT
+- [amany99/arabic-dialect-to-msa](https://huggingface.co/datasets/amany99/arabic-dialect-to-msa), Apache 2.0
+
 ## Layout
 
-- `corpus/` — committed bilingual corpus assets
+- `corpus/` — committed bilingual corpus assets, plus `Targem.dialect.csv` for extra dialect-detector examples
+- `models/` — the pre-trained dialect detector and its data credits
 - `src/targem/` — package code
 - `tests/` — automated tests
 - `pyproject.toml` — package metadata

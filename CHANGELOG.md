@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-20
+
+### Added an Egyptian-vs-MSA dialect detector, usable as an eval for LLM translations
+
+- New `targem detect` command and `targem.dialect` module: checks whether Arabic text reads as Egyptian or as MSA / another dialect, for the whole text or per sentence (`--sentences`), with JSON output (`--json`) and a pass/fail exit code (`--min-prob`).
+- The model is a character 4-gram language model per class with Laplace smoothing, following the method in Tarek Amr's MSc dissertation on n-gram language-model classification.
+- A pre-trained model ships in `models/dialect.json.gz`, so the detector works without downloading or training anything.
+- `targem dialect train | eval | fetch | reset` to retrain after adding examples to `corpus/Targem.dialect.csv`, score the model on held-out data, and go back to the bundled model. `eval --baseline` compares against a scikit-learn Naive Bayes.
+- Trained on openly licensed data (CC BY 4.0, MIT, Apache 2.0), credited in `models/README.md`. The data itself is downloaded at train time and not stored in the repo.
+- Fixed the CLI entry point: the `translate` command function shadowed the command group, so subcommands could not be registered. Bare `targem "text"` still translates as before, and `targem --help` now lists all commands.
+
+Why this matters:
+
+- Translation output can drift back into MSA while still looking fluent, and BLEU-style metrics don't catch it. The detector gives a cheap, fast check (about a millisecond per text once loaded) that a script, eval harness or the model itself can call.
+- Held-out accuracy: 0.952 on El-Haj et al. dialect sentences, 0.908 on Miscovery facts with unseen topics, 0.929 on amany99 sentence pairs; ahead of the Naive Bayes baseline on every set.
+
 ## 2026-05-31
 
 ### Added glossary-aware prompt injection

@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import json
+
 import click
 
 try:
@@ -36,7 +38,7 @@ class DefaultCommandGroup(click.Group):
         super().__init__(*args, **kwargs)
 
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
-        if not args or args[0] not in self.commands:
+        if not args or (args[0] not in self.commands and args[0] not in ("--help", "-h")):
             args.insert(0, self.default_cmd_name)
         return super().parse_args(ctx, args)
 
@@ -168,7 +170,7 @@ def cli() -> None:
     default=None,
     help="Write the translation to a file instead of stdout.",
 )
-def cli(
+def translate_cmd(
     text: str | None,
     input_file: Path | None,
     corpus: Path | None,
@@ -257,3 +259,144 @@ def cli(
         for ex in exemplars:
             click.echo(f"  EN: {ex.english[:80]}", err=True)
             click.echo(f"  AR: {ex.egyptian_arabic[:80]}", err=True)
+
+
+def read_source(text: str | None, input_file: Path | None) -> str:
+    if input_file:
+        return input_file.read_text(encoding="utf-8").strip()
+    if text and text != "-":
+        return text
+    if not sys.stdin.isatty():
+        return sys.stdin.read().strip()
+    raise click.UsageError("Provide TEXT, --file, or pipe input via stdin.")
+
+
+@cli.command(name="detect")
+@click.argument("text", required=False)
+@click.option("--in", "--file", "-f", "input_file", type=click.Path(exists=True, path_type=Path), help="Read text from a file.")
+@click.option("--sentences", is_flag=True, help="Also score each sentence, to see which ones drift away from Egyptian.")
+@click.option("--json", "as_json", is_flag=True, help="Print machine-readable JSON (for scripts, evals and LLM tools).")
+@click.option("--min-prob", type=float, default=None, help="Exit with status 1 if the Egyptian probability is below this value.")
+def detect_cmd(text: str | None, input_file: Path | None, sentences: bool, as_json: bool, min_prob: float | None) -> None:
+    """Check whether Arabic text is Egyptian, or MSA / another dialect."""
+    from targem.dialect import get_detector
+
+    source = read_source(text, input_file)
+    detector = get_detector(log=lambda m: click.echo(m, err=True))
+    result = detector.detect(source).as_dict()
+    if sentences:
+        result["sentences"] = [
+            {"text": part, **det.as_dict()} for part, det in detector.detect_sentences(source)
+        ]
+
+    if as_json:
+        click.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        click.echo(f"{result['label']}  (egyptian probability {result['egyptian_probability']:.2f})")
+        for item in result.get("sentences", []):
+            click.echo(f"  {item['label']:<9} {item['egyptian_probability']:.2f}  {item['text'][:80]}")
+
+    if min_prob is not None and result["egyptian_probability"] < min_prob:
+        sys.exit(1)
+
+
+@cli.group(name="dialect")
+def dialect_group() -> None:
+    """Build and evaluate the Egyptian-vs-MSA dialect detector."""
+
+
+@dialect_group.command(name="fetch")
+@click.option("--force", is_flag=True, help="Download again even if cached.")
+def dialect_fetch(force: bool) -> None:
+    """Download the openly licensed training data into ~/.cache/targem/dialect (only needed to retrain or evaluate)."""
+    from targem.dialect import fetch_sources
+
+    fetch_sources(force=force, log=lambda m: click.echo(m, err=True))
+
+
+@dialect_group.command(name="train")
+@click.option("--order", default=4, show_default=True, help="Character n-gram order.")
+@click.option("--gamma", default=0.1, show_default=True, help="Laplace smoothing value.")
+@click.option(
+    "--extra",
+    multiple=True,
+    type=click.Path(exists=True, path_type=Path),
+    help="Extra CSV of your own examples (columns text,label). corpus/Targem.dialect.csv is always included.",
+)
+@click.option("--bundled", is_flag=True, help="Overwrite the model shipped in the repo (models/) instead of your local cache.")
+def dialect_train(order: int, gamma: float, extra: tuple[Path, ...], bundled: bool) -> None:
+    """Retrain the detector, e.g. after adding examples to corpus/Targem.dialect.csv."""
+    from targem.dialect import BUNDLED_MODEL, EXTRA_EXAMPLES, fetch_sources, train_from_cache
+
+    log = lambda m: click.echo(m, err=True)
+    fetch_sources(log=log)
+    train_from_cache(
+        order=order,
+        gamma=gamma,
+        extra=(EXTRA_EXAMPLES, *extra),
+        out=BUNDLED_MODEL if bundled else None,
+        log=log,
+    )
+
+
+@dialect_group.command(name="reset")
+def dialect_reset() -> None:
+    """Delete your locally retrained model and go back to the bundled one."""
+    from targem.dialect import CACHE_DIR, MODEL_FILE
+
+    path = CACHE_DIR / MODEL_FILE
+    if path.exists():
+        path.unlink()
+        click.echo(f"removed {path}; using the bundled model again", err=True)
+    else:
+        click.echo("no local model; already using the bundled model", err=True)
+
+
+@dialect_group.command(name="eval")
+@click.option("--corpus", type=click.Path(exists=True, path_type=Path), default=None, help="Targem corpus whose Egyptian side should read as Egyptian.")
+@click.option("--baseline", is_flag=True, help="Also score a scikit-learn character n-gram Naive Bayes baseline.")
+@click.option("--json", "as_json", is_flag=True, help="Print results as JSON.")
+def dialect_eval(corpus: Path | None, baseline: bool, as_json: bool) -> None:
+    """Score the detector on held-out data from each source, and on Targem's own corpus."""
+    from targem.corpus import load_corpus
+    from targem.dialect import EGYPTIAN, get_detector, load_examples, metrics
+
+    log = lambda m: click.echo(m, err=True)
+    from targem.dialect import fetch_sources, model_path
+
+    fetch_sources(log=log)
+    detector = get_detector(log=log)
+    log(f"model   {model_path()}")
+    test = [e for e in load_examples() if e.split == "test"]
+    sets = {src: [e for e in test if e.source == src] for src in sorted({e.source for e in test})}
+    pairs = load_corpus(corpus or DEFAULT_CORPUS)
+
+    def score(predict) -> dict:
+        out = {}
+        for src, items in sets.items():
+            out[src] = metrics([e.label for e in items], predict([e.text for e in items]))
+        corpus_pred = predict([p.egyptian_arabic for p in pairs])
+        out["targem_corpus"] = metrics([EGYPTIAN] * len(pairs), corpus_pred)
+        return out
+
+    results = {"char_ngram_lm": score(detector.predict)}
+    if baseline:
+        from sklearn.feature_extraction.text import CountVectorizer
+        from sklearn.naive_bayes import MultinomialNB
+        from targem.dialect import normalize
+
+        train = [e for e in load_examples() if e.split == "train"]
+        vectorizer = CountVectorizer(analyzer="char_wb", ngram_range=(1, detector.order), preprocessor=normalize)
+        nb = MultinomialNB(alpha=0.1).fit(vectorizer.fit_transform([e.text for e in train]), [e.label for e in train])
+        results["sklearn_naive_bayes"] = score(lambda texts: list(nb.predict(vectorizer.transform(texts))))
+
+    if as_json:
+        click.echo(json.dumps(results, indent=2))
+        return
+    for model_name, by_source in results.items():
+        click.echo(f"── {model_name} ──")
+        for src, m in by_source.items():
+            click.echo(
+                f"  {src:<14} n={m['n']:<6} accuracy={m['accuracy']:.3f}  "
+                f"egyptian P={m['egyptian_precision']:.3f} R={m['egyptian_recall']:.3f} F1={m['egyptian_f1']:.3f}"
+            )
