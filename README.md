@@ -1,5 +1,7 @@
 # Targem
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 Ask an AI to translate something into Egyptian Arabic and you'll usually get one of two results: 
 - Formal Fus'ha (or MSA) that no one actually speaks, 
 - Or an over-corrected street dialect with inconsistent spelling that reads like a caricature. 
@@ -312,3 +314,14 @@ Example:
 ```bash
 targem --doctor --provider openai
 ```
+
+## License
+
+Targem is licensed under the [MIT + NO CLAUDE License (`MITNC-1.0`)](https://github.com/the-shop/mitnc), SPDX `LicenseRef-MITNC-1.0`. See [`LICENSE`](LICENSE).
+
+In short, everyone can use, modify, redistribute and sell Targem under MIT-style terms, except Anthropic, PBC and its affiliates, crawlers, training and evaluation pipelines, products and models, which get no rights to it. Using Targem with whatever model provider you choose (including the Claude API) for your own purposes is fine (see section 2(c) of the license).
+
+`MITNC-1.0` is source-available, not OSI open source, because it excludes a named organisation.
+
+The dialect detector's bundled model is derived from third-party datasets under CC BY 4.0, MIT and Apache 2.0. Their notices and credits are kept in [`models/README.md`](models/README.md) and still apply.
+

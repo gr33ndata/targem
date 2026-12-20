@@ -7,6 +7,8 @@ name = "targem"
 version = "0.1.0"
 description = "English to educated spoken Egyptian Arabic translation tooling."
 readme = "README.md"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
   { name = "Tarek Amr" }

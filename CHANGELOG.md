@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-20 (license)
+
+- Relicensed from MIT to the [MIT + NO CLAUDE License (`MITNC-1.0`)](https://github.com/the-shop/mitnc): MIT-style terms for everyone except Anthropic, PBC. SPDX `LicenseRef-MITNC-1.0` in `pyproject.toml` (PEP 639), license badge and License section in the README. Third-party dataset credits for the bundled dialect model stay in `models/README.md`.
+
 ## 2026-12-20 (tooling)
 
 ### Moved fully to uv
